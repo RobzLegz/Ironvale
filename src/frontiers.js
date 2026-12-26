@@ -1,5 +1,5 @@
 // Authored maps for the three longer campaigns. Coordinates refer to the
-// north-west corner of a footprint, as in the scenario editor.
+// north-west corner of a footprint.
 export function frontierMap(s,m,{fill,place,army,garrison,paint}){
   const {objective,sites}=m,p=s.players[0]
   const roads=(length=40)=>{

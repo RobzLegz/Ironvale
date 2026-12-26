@@ -9,7 +9,7 @@ import '../build.js'
 
 // Exercise the actual packed script with an in-memory menu surface. Canvas
 // rendering is checked in a browser separately. No third-party test runtime.
-test('single-file edition initializes and exposes all five game modes offline',async()=>{
+test('single-file edition initializes and exposes every game mode offline',async()=>{
   const html=readFileSync('dist/Ironvale.html','utf8')
   assert.ok(!html.includes('src="assets/'))
   assert.ok(!html.includes('src="src/'))
@@ -54,17 +54,40 @@ test('single-file edition initializes and exposes all five game modes offline',a
     constructor(text,value,defaultSelected,selected){Object.assign(this,{text,value,selected})}
   }
   await runInNewContext('(async()=>{'+code+'})()',{
-    document,Image,Option,localStorage,window:new Element(),requestAnimationFrame(frame){scheduled=frame}
+    setTimeout(){},clearTimeout(){},structuredClone,document,Image,Option,localStorage,window:new Element(),requestAnimationFrame(frame){scheduled=frame}
   })
   assert.ok(scheduled)
-  assert.deepEqual(get('panel').children.map(e=>e.textContent||e.children[1].textContent),['Ironvale','Campaigns','Custom Game','Load Game','Scenario Editor','Settings'])
-  const [,campaign,custom,,editor]=get('panel').children
+  assert.deepEqual(get('panel').children.map(e=>e.textContent||e.children[1].textContent),['Ironvale','Campaigns','Custom Game','Game Modes','Load Game','Settings'])
+  const [,campaign,custom]=get('panel').children
   const options=()=>get('panel').children.find(e=>e.textContent==='Difficulty').children[0].children
-  for(const menu of [custom,editor]){
-    menu.onclick()
-    assert.deepEqual(options().map(o=>[o.text,o.value]),[['Baby',3],['Easy',0],['Normal',1],['Hard',2]])
-    assert.equal(options().find(o=>o.selected).text,'Normal')
-  }
+  custom.onclick()
+  assert.deepEqual(options().map(o=>[o.text,o.value]),[['Baby',3],['Easy',0],['Normal',1],['Hard',2]])
+  assert.equal(options().find(o=>o.selected).text,'Normal')
+  // Save this setup as a mode, rename it, copy it and delete the original.
+  const press=label=>get('panel').children.at(-1).children.find(b=>b.textContent===label).onclick()
+  const field=()=>get('panel').children.find(e=>e.textContent==='Name').children[0]
+  const saved=()=>JSON.parse(store.get('ironvale.modes'))
+  const choose=(name,value)=>{const e=get('panel').children.find(e=>e.textContent===name).children[0];e.value=value;e.onchange()}
+  const modeRow=i=>get('panel').children.slice(1,-1)[i].children
+  choose('Map type','1');choose('Opponents','3')
+  press('Save Mode');press('Save')
+  assert.equal(store.get('ironvale.modes'),undefined)
+  field().value=' Forest brawl ';press('Save')
+  assert.deepEqual([saved()[0].name,saved()[0].fresh,saved()[0].setup.layout,saved()[0].setup.opponents],['Forest brawl',true,1,3])
+  modeRow(0).find(b=>b.textContent==='Edit').onclick()
+  choose('Opponents','5');press('Save Changes')
+  assert.equal(field().value,'Forest brawl')
+  field().value='Big brawl';press('Save Changes')
+  assert.deepEqual(saved().map(m=>[m.name,m.setup.opponents]),[['Big brawl',5]])
+  modeRow(0).find(b=>b.textContent==='Edit').onclick()
+  press('Save Changes');field().value='big BRAWL';press('Save as New')
+  assert.equal(saved().length,1)
+  field().value='Copy';press('Save as New')
+  assert.equal(saved().length,2)
+  modeRow(0).find(b=>b.textContent==='Delete').onclick()
+  press('Delete')
+  assert.deepEqual(saved().map(m=>m.name),['Copy'])
+  press('Back')
   campaign.onclick()
   const books=()=>get('panel').children[1].children.slice(1)
   const chapters=()=>get('panel').children[2].children.at(-1).children

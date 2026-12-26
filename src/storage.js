@@ -1,4 +1,4 @@
-import {campaigns,missions,defs,tech,MINE_STEPS,DOOR_STEPS,UNLOAD_PAUSE,difficulties} from './data.js'
+import {campaigns,missions,defs,tech,MINE_STEPS,DOOR_STEPS,UNLOAD_PAUSE,difficulties,SQUAD,layouts} from './data.js'
 import {index,squares,area,distance} from './grid.js'
 // Version 1 stored a single number for the original campaign. Missing new
 // campaigns start at chapter one. Never let a loaded save revoke local wins.
@@ -25,7 +25,8 @@ export function decode(raw){
   })
   valid(Number.isFinite(s.camera.x)&&Number.isFinite(s.camera.y)&&Array.isArray(s.selected)&&s.groups&&Array.isArray(s.entities)&&Array.isArray(s.shots)&&Array.isArray(s.effects))
   const position=a=>a&&int(a.x,s.n-1)&&int(a.y,s.n-1)
-  const group=a=>Array.isArray(a)&&a.length<=9&&a.every(n=>int(n,s.next-1))
+  const group=a=>Array.isArray(a)&&a.length<=SQUAD&&a.every(n=>int(n,s.next-1))
+  valid(s.opts.layout===undefined||int(s.opts.layout,layouts.length-1))
   valid(group(s.selected)&&Object.values(s.groups).every(group))
   valid((s.opts.mission===-1||int(s.opts.mission,missions.length-1))&&typeof s.opts.fog==='boolean'&&['','Victory','Defeat'].includes(s.result))
   const mission=missions[s.opts.mission]
@@ -45,9 +46,10 @@ export function decode(raw){
     valid(e.queue.every(q=>int(q.left)&&(defs[q.key]||tech[q.key])?.from===e.kind)&&e.route.every(i=>int(i,s.n*s.n-1)))
     valid(int(e.dir,7)&&int(e.cool)&&int(e.cast)&&Number.isFinite(e.mana)&&int(e.work))
     if(e.walk)valid(position(e.prev)&&int(e.duration)&&e.walk<=e.duration)
+    if(e.post)valid(position(e.post))
+    if(e.plan)valid(Array.isArray(e.plan))
     if(e.cargo)valid(int(e.cargo.type,2)&&int(e.cargo.n,90))
-    const o=e.order
-    if(o){
+    for(const o of [e.order,...e.plan||[]])if(o){
       valid(['move','hold','march','patrol','attack','repair','return','gather'].includes(o.type))
       if(['move','march','patrol','gather'].includes(o.type))valid(position(o))
       if(o.type==='patrol')valid(position({x:o.ax,y:o.ay}))

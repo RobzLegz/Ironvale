@@ -3,11 +3,33 @@ export const MINE_STEPS=8
 export const DOOR_STEPS=6
 export const UNLOAD_PAUSE=3
 export const CHOP_HIT=8
+// Ticks that corpses and ruins remain visible.
+export const FALLEN=150
+export const RUBBLE=360
 export const colors=['#4285ff','#ed4436','#44c97b','#c174f0','#ffab29','#30d4db','#f357a0','#eee4ca']
 export const factions=['Vale Kingdom','Ashen Clans']
 export const tiles=['Meadow','Dirt','Water','Forest','Cliff','Rock','Gold mine','Oil field','Stump','Spent mine']
 export const themes=['Summer','Winter','Wasteland','Swamp']
 export const resources=['Gold','Lumber','Oil']
+export const layouts=['Great lake','Deep forest · no water']
+export const SQUAD=12
+// Opening conditions, chosen separately for the player and the computers.
+export const halls=['None','Town hall','Keep','Citadel']
+export const armies=[
+  ['None',{}],
+  ['Patrol · 2',{sword:2}],
+  ['Squad · 6',{sword:3,archer:2,knight:1}],
+  ['Company · 12',{sword:5,archer:4,knight:2,siege:1}],
+  ['Warband · 20',{sword:7,archer:6,knight:4,siege:2,mage:1}]
+]
+export const startBuildings=['farm','barracks','mill','smith','tower','stable','works','spire','temple','roost']
+export const openings=[
+  ['Lone worker',{hall:0,workers:1,army:0,buildings:[]}],
+  ['Standard',{hall:1,workers:3,army:1,buildings:[]}],
+  ['Village',{hall:1,workers:5,army:2,buildings:['farm','barracks','mill']}],
+  ['Stronghold',{hall:2,workers:8,army:3,buildings:['farm','barracks','mill','smith','tower','stable']}]
+]
+export const STANDARD=openings[1][1]
 // Difficulty indices are part of the save format. Decision intervals are in
 // ticks, raid times in game seconds.
 export const difficulties=[
@@ -69,6 +91,9 @@ upgrade('spell',['Ward of dawn','Blood fury'],'spire',[160,95],15,[],'Allies gai
 upgrade('storm',['Frostfall','Ash rain'],'spire',[235,110],18,['spell'],'Area damage with slow or lingering fire.')
 for(const [key,d] of Object.entries({...defs,...tech}))if(d.from)defs[d.from].commands.push(key)
 export const buildings=Object.keys(defs).filter(k=>defs[k].building&&k!=='platform')
+// Harbor buildings are pointless on a map without water.
+const harbor=['dock','foundry','refinery']
+export const available=s=>s.opts.layout===1?buildings.filter(k=>!harbor.includes(k)):buildings
 export function label(key,faction=0){
   const n=(defs[key]||tech[key])?.name
   return Array.isArray(n)?n[faction]:n||key

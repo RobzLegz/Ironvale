@@ -1,12 +1,13 @@
 import {advanceObjective,objectiveStatus} from './objectives.js'
-import {defs,TICK} from './data.js'
+import {defs,TICK,FALLEN,RUBBLE} from './data.js'
 import {get,distance} from './grid.js'
 import {remove,reveal,message} from './world.js'
 import {produce,order,walk,labor,mineTick,deliveryTick} from './economy.js'
 import {engage,missiles,hit} from './combat.js'
 import {think} from './ai.js'
 export function outcome(s){
-  const alive=s.players.map(p=>s.entities.some(e=>e.owner===p.id&&defs[e.kind].building))
+  // A side that starts without buildings lives as long as someone can still build.
+  const alive=s.players.map(p=>s.entities.some(e=>e.owner===p.id&&(defs[e.kind].building||p.nomad&&e.kind==='worker')))
   if(!alive[0])return 'Defeat'
   const status=objectiveStatus(s)
   if(status)return status.result
@@ -50,15 +51,24 @@ export function tick(s,sound=()=>{}){
         if(distance(e,o)>0)walk(s,e,o)
         else if(o.type==='patrol')order(e,{type:'patrol',x:o.ax,y:o.ay,ax:o.x,ay:o.y})
         else order(e,null)
+      }else if(e.post&&!e.order){
+        const post=e.post
+        if(distance(e,post)>0&&(s.time+e.id)%6===0)order(e,{type:'march',...post})
+        else if(!distance(e,post))delete e.post
       }
     }
+    if(!e.order&&e.plan?.length&&!e.walk)order(e,e.plan.shift())
   }
   for(const e of s.entities.slice())if(e.hp<=0){
     emit(e,'death')
-    s.effects.push({type:defs[e.kind].building?'ruin':'death',kind:e.kind,x:e.x,y:e.y,owner:e.owner,dir:e.dir,life:12})
+    const d=defs[e.kind],mark={kind:e.kind,x:e.x,y:e.y,owner:e.owner,dir:e.dir}
+    // The fallen and the rubble stay on the field for a while.
+    s.effects.push({...mark,type:d.building?'ruin':'death',life:d.building||d.domain!=='land'?12:FALLEN})
+    if(d.building&&!d.sea)s.effects.push({...mark,type:'rubble',life:RUBBLE})
     remove(s,e)
   }
   s.selected=s.selected.filter(id=>get(s,id))
+  for(const p of s.players)if(p.nomad&&s.entities.some(e=>e.owner===p.id&&defs[e.kind].building&&!e.build))p.nomad=false
   advanceObjective(s)
   s.result=outcome(s)
 }

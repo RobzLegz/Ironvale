@@ -151,7 +151,10 @@ test('the Iron Muster requires both upgrades and four guards at the rally point'
   for(let i=0;i<2;i++)assert.equal(enqueue(s,own(s,'barracks')[0],'guard'),'')
   run(s,30)
   assert.equal(s.result,'')
-  for(const e of [...own(s,'sword'),...own(s,'guard')])order(e,{type:'march',x:36,y:12})
+  // Swordsmen draw fire while the guards walk straight into the square.
+  for(const e of own(s,'sword'))order(e,{type:'march',x:37,y:12})
+  run(s,20)
+  for(const e of own(s,'guard'))order(e,{type:'move',x:34,y:13})
   run(s,36)
   assert.equal(s.result,'Victory')
 })

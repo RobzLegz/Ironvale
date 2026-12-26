@@ -28,6 +28,12 @@ export function occupy(s,e,remove=false){
   if(!visit||visit.leaving)squares(s,e,i=>layer[i]=remove?undefined:e)
   if(remove)g.byId.delete(e.id)
   else g.byId.set(e.id,e)
+  if(defs[e.kind].building)g.regions=null
+}
+// Forget connected areas after the ground changes underneath them.
+export function reshape(s){
+  const g=caches.get(s)
+  if(g)g.regions=null
 }
 export function near(s,c,r,fn){
   const g=grid(s),seen=new Set()
@@ -52,64 +58,130 @@ export function vacant(s,target,domain,radius=6){
   for(let x=target.x-r;x<target.x+area(target)+r;x++)
     if(distance({x,y},target)===r&&pass(s,index(s,x,y),domain))return {x,y}
 }
-const dirs=[[1,0],[0,1],[-1,0],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]
 export function stepLegal(s,from,to,domain,ignore=false){
   const dx=to.x-from.x,dy=to.y-from.y
   return pass(s,index(s,to.x,to.y),domain,ignore)&&(!dx||!dy||domain==='air'||
     pass(s,index(s,from.x,to.y),domain,true)&&pass(s,index(s,to.x,from.y),domain,true))
 }
-// Eight-way A* with a binary heap. Return the closest visited tile for blocked destinations.
-export function path(s,e,target,range=0,ignore=false){
-  const start=index(s,e.x,e.y),domain=defs[e.kind].domain
-  const cache=grid(s)
-  cache.search??={cost:new Int32Array(s.n*s.n),parent:new Int32Array(s.n*s.n)}
-  const {cost,parent}=cache.search
-  cost.fill(2147483647);cost[start]=0
-  // Stop at a neighboring cell for an occupied move target.
-  if(!range&&!pass(s,index(s,target.x,target.y),domain,ignore))range=1
-  let best=start,closest=distance(e,target),heap=[]
-  const size=area(target)
-  function push(i,f){
-    let k=heap.length
-    while(k>0){
-      const p=(k-1)>>1
-      if(heap[p].f<=f)break
-      heap[k]=heap[p];k=p
+// Label every connected area of open ground (or water). Diagonal steps need both
+// neighboring sides open, so four-way flooding gives exact reachability.
+function regions(s,domain){
+  const g=grid(s),n=s.n
+  g.regions??={}
+  if(g.regions[domain])return g.regions[domain]
+  const label=g.regions[domain]=new Int32Array(n*n),queue=new Int32Array(n*n)
+  let id=0
+  for(let i=0;i<label.length;i++){
+    if(label[i]||!pass(s,i,domain,true))continue
+    let head=0,tail=1
+    queue[0]=i;label[i]=++id
+    while(head<tail){
+      const a=queue[head++],x=a%n
+      for(const b of [x?a-1:-1,x<n-1?a+1:-1,a-n,a+n])
+        if(b>=0&&!label[b]&&pass(s,b,domain,true)){label[b]=id;queue[tail++]=b}
     }
-    heap[k]={i,f}
+  }
+  return label
+}
+// The smallest range at which this unit can stand near a target, ignoring other
+// units. Larger than the requested range when terrain or walls seal it off.
+export function approach(s,e,t,range=0){
+  const domain=defs[e.kind].domain,n=s.n,w=area(t)
+  if(domain==='air')return range
+  const label=regions(s,domain),home=label[index(s,e.x,e.y)]
+  if(!home)return range
+  for(let r=range;r<n;r++){
+    const x1=t.x-r,x2=t.x+w-1+r,y1=t.y-r,y2=t.y+w-1+r
+    for(let y=Math.max(0,y1);y<=Math.min(n-1,y2);y++){
+      const whole=r===range||y===y1||y===y2
+      for(let x=x1;x<=x2;x+=whole?1:Math.max(1,x2-x1))
+        if(x>=0&&x<n&&label[y*n+x]===home)return r
+    }
+  }
+  return n
+}
+export const reachable=(s,e,t,range=0)=>approach(s,e,t,range)===range
+// Units that will clear the way by themselves within a few steps.
+const underway=u=>u.walk||u.mine||u.delivery||u.route.length>0&&!(u.wait>3)
+export const idle=u=>!u.order&&!u.target&&!u.walk&&!u.mine&&!u.delivery&&!defs[u.kind].building
+
+// Eight-way A* with a binary heap. Terrain and buildings are solid. Units only
+// matter close by, where they still will be by the time the traveler arrives:
+// walk around fighters and harvesters, prefer a short detour past idle friends.
+const NEAR=8
+const stepX=[1,0,-1,0,1,1,-1,-1],stepY=[0,1,0,-1,1,-1,1,-1]
+export function path(s,e,target,range=0,ignore=false){
+  const n=s.n,start=index(s,e.x,e.y),domain=defs[e.kind].domain
+  const cache=grid(s),layer=domain==='air'?cache.air:cache.land
+  if(!range){
+    // Stop at a neighboring cell for an occupied move target.
+    const i=index(s,target.x,target.y),u=layer[i]
+    if(!pass(s,i,domain,true)||!ignore&&u&&u!==e&&!underway(u))range=1
+  }
+  // Never flood the map for a sealed target. Head for the nearest open ground.
+  range=approach(s,e,target,range)
+  const k=cache.search??={cost:new Int32Array(n*n),parent:new Int32Array(n*n),
+    dir:new Int8Array(n*n),seen:new Uint32Array(n*n),done:new Uint32Array(n*n),run:0}
+  const {cost,parent,dir,seen,done}=k,run=++k.run
+  const w=area(target)-1,tx=target.x,ty=target.y
+  const keys=[],ids=[]
+  let size=0
+  function push(i,f){
+    let c=size++
+    while(c>0){
+      const p=(c-1)>>1
+      if(keys[p]<=f)break
+      keys[c]=keys[p];ids[c]=ids[p];c=p
+    }
+    keys[c]=f;ids[c]=i
   }
   function pop(){
-    const root=heap[0],tail=heap.pop()
-    if(heap.length){
-      let k=0
-      while(2*k+1<heap.length){
-        let child=2*k+1
-        if(heap[child+1]?.f<heap[child].f)child++
-        if(heap[child].f>=tail.f)break
-        heap[k]=heap[child];k=child
-      }
-      heap[k]=tail
+    const root=ids[0],f=keys[--size],i=ids[size]
+    let c=0
+    while(2*c+1<size){
+      let child=2*c+1
+      if(child+1<size&&keys[child+1]<keys[child])child++
+      if(keys[child]>=f)break
+      keys[c]=keys[child];ids[c]=ids[child];c=child
     }
-    return root.i
+    keys[c]=f;ids[c]=i
+    return root
   }
-
+  // Extra cost of entering a tile, or -1 when a unit makes it impassable.
+  function toll(i,x,y){
+    const u=layer[i]
+    if(!u||u===e||ignore)return 0
+    const close=Math.max(Math.abs(x-e.x),Math.abs(y-e.y))<=NEAR
+    if(underway(u))return close?12:0
+    if(idle(u)&&u.owner===e.owner)return 45
+    return close?-1:20
+  }
+  let best=start,closest=Infinity
+  cost[start]=0;seen[start]=run;dir[start]=-1
   push(start,0)
-  while(heap.length){
+  while(size){
     const i=pop()
-    if(cost[i]<0)continue
-    const traveled=cost[i];cost[i]=-1
-    const a=point(s,i),d=distance(a,target)
+    if(done[i]===run)continue
+    done[i]=run
+    const x=i%n,y=(i-x)/n
+    const d=Math.max(0,tx-x,x-tx-w,ty-y,y-ty-w)
     if(d<closest){closest=d;best=i}
-    if(d<=range){best=i;break}
-    for(const [dx,dy] of dirs){
-      const b={x:a.x+dx,y:a.y+dy},j=index(s,b.x,b.y)
-      if(j<0)continue
-      const g=traveled+(dx&&dy?14:10)
-      if(g>=cost[j]||!stepLegal(s,a,b,domain,ignore))continue
-      cost[j]=g;parent[j]=i
-      const hx=Math.max(0,target.x-b.x,b.x-target.x-size+1)
-      const hy=Math.max(0,target.y-b.y,b.y-target.y-size+1)
-      push(j,g+10*Math.max(hx,hy)+4*Math.min(hx,hy))
+    if(d<=range)break
+    for(let a=0;a<8;a++){
+      const u=x+stepX[a],v=y+stepY[a]
+      if(u<0||v<0||u>=n||v>=n)continue
+      const j=v*n+u
+      if(done[j]===run||!pass(s,j,domain,true))continue
+      if(a>3&&domain!=='air'&&!(pass(s,y*n+u,domain,true)&&pass(s,v*n+x,domain,true)))continue
+      const extra=toll(j,u,v)
+      if(extra<0)continue
+      // A small charge for each turn keeps marching lines straight.
+      const g=cost[i]+(a>3?14:10)+extra+(dir[i]>=0&&dir[i]!==a?1:0)
+      if(seen[j]===run&&g>=cost[j])continue
+      cost[j]=g;parent[j]=i;dir[j]=a;seen[j]=run
+      const hx=Math.max(0,tx-range-u,u-tx-w-range)
+      const hy=Math.max(0,ty-range-v,v-ty-w-range)
+      push(j,g+1.001*(10*Math.max(hx,hy)+4*Math.min(hx,hy)))
     }
   }
   const out=[]

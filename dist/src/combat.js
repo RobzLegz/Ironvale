@@ -64,6 +64,11 @@ export function engage(s,e,emit){
   if(o?.type==='attack'&&!t){order(e,null);return false}
   if(!t&&(s.time+e.id)%5===0)t=acquire(s,e,d)
   if(!t){e.target=0;return false}
+  // Idle troops remember their post, chase a little way and then walk back.
+  if(!o&&!d.building){
+    e.post??={x:e.x,y:e.y}
+    if(distance(e.post,t)>d.sight+d.range+1){e.target=0;return false}
+  }
   e.target=t.id
   if(distance(e,t)>d.range){
     if(d.building||o?.type==='hold'){e.target=0;return false}

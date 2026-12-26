@@ -9,11 +9,11 @@
 </head>
 <body>
 <main id="game" hidden>
-  <header><button id="pause">Menu</button><div id="bank"></div><span id="clock"></span></header>
+  <header><button id="pause">Menu</button><div id="bank"></div><button id="idle" title="Next idle worker (.)" hidden></button><span id="clock"></span></header>
   <aside><div class="rim"><canvas id="mini" width="224" height="224"></canvas></div>
-    <div id="info"></div><div id="commands"></div><div id="tools" hidden></div>
+    <div id="info"></div><div id="commands"></div>
   </aside>
-  <canvas id="field"></canvas>
+  <div id="stage"><canvas id="field"></canvas></div>
   <footer id="status"></footer>
 </main>
 <section id="overlay" class="title"><img class="backdrop" alt="" src="assets/title.png"><div id="panel" class="home"><h1>Ironvale</h1></div></section>

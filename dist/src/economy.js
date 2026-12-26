@@ -1,5 +1,5 @@
 import {defs,tech,resources,label,TICK,MINE_STEPS,DOOR_STEPS,UNLOAD_PAUSE,CHOP_HIT,difficulties} from './data.js'
-import {area,distance,get,grid,index,pass,point,squares,vacant,path,stepLegal,occupy} from './grid.js'
+import {area,distance,get,grid,index,pass,point,squares,vacant,path,stepLegal,occupy,reachable,idle} from './grid.js'
 import {spawn,paint} from './world.js'
 const workDelay=(s,e)=>e.owner?difficulties[s.opts.difficulty].delay:1
 function workTick(s,e){
@@ -9,7 +9,6 @@ function workTick(s,e){
 }
 export const owns=(s,p,key)=>p.done.includes(key)||s.entities.some(e=>e.owner===p.id&&e.kind===key&&!e.build)
 export const pending=(s,p,key)=>s.entities.some(e=>e.owner===p.id&&e.queue.some(q=>q.key===key))
-export const costText=d=>d.cost.map((n,i)=>n+' '+resources[i]).join(' · ')+(d.food?' · '+d.food+' Food':'')
 export function food(s,p){
   let used=0,cap=0
   for(const e of s.entities)if(e.owner===p.id){
@@ -54,39 +53,58 @@ export function produce(s,e,emit){
     const pos=vacant(s,e,defs[k].domain,2)
     if(!pos){q.left=1;return}
     const u=spawn(s,e.owner,k,pos.x,pos.y)
-    if(e.rally)order(u,{type:'move',...e.rally})
+    if(e.rally){
+      const {x,y}=e.rally,t=s.map[index(s,x,y)]
+      // New workers rallied onto a mine or tree go straight to work.
+      const work=(k==='worker'&&(t===3||t===6)||k==='tanker'&&t===7)&&p.vision[index(s,x,y)]
+      if(!work||gather(s,u,e.rally))order(u,{type:'move',x,y})
+    }
   }
   e.queue.shift()
   emit(e,'ready',label(k,p.faction)+' ready')
 }
-export function placement(s,p,k,x,y,editor=false){
+// Why a single tile of a footprint is unusable, if it is.
+export function obstacle(s,p,k,i,builder){
+  const u=grid(s).land[i]
+  if(i<0||u&&u!==builder||p.vision[i]!==2)return 'Choose clear, visible terrain'
+  if(defs[k].sea)return s.map[i]===7?'':'Choose an offshore oil field'
+  if(defs[k].coast&&s.map[i]===2)return ''
+  return s.map[i]===2?'Requires dry land':pass(s,i,'land',true)?'':'Terrain is blocked'
+}
+export function placement(s,p,k,x,y,builder){
   const d=defs[k]
   let water=0,err=''
   squares(s,{x,y,kind:k},i=>{
-    if(i<0||grid(s).land[i]||!editor&&p.vision[i]!==2)err='Choose clear, visible terrain'
-    else if(d.sea){if(s.map[i]!==7)err='Choose an offshore oil field'}
-    else if(s.map[i]===2)water++
-    else if(!pass(s,i,'land'))err='Terrain is blocked'
+    err=obstacle(s,p,k,i,builder)||err
+    if(s.map[i]===2)water++
   })
-  if(err)return err
-  if(d.coast)return water===0||water===d.size**2?'Place across the shoreline':''
-  return water?'Requires dry land':''
+  if(!err&&d.coast&&(!water||water===d.size**2))return 'Place across the shoreline'
+  return err
 }
 export function order(e,o){
   e.order=o;e.route=[];e.work=0;e.stuck=0;e.retry=0;e.target=0
+  if(o)delete e.post
 }
-export function construct(s,u,k,x,y){
+export function construct(s,u,k,x,y,queued=false){
   if(!defs[k]?.building||u.kind!==(k==='platform'?'tanker':'worker'))return 'Invalid builder'
-  const p=s.players[u.owner],error=check(s,p,k)||placement(s,p,k,x,y)
+  const p=s.players[u.owner],error=check(s,p,k)||placement(s,p,k,x,y,u)
   if(error)return error
   const site={x,y,kind:k}
   if(distance(u,site)>1){
     const route=path(s,u,site,1,true)
     if(!route.length||distance(point(s,route.at(-1)),site)>1)return 'No route to site'
   }
+  // A builder standing on the plot steps off before the foundation goes down.
+  if(!distance(u,site)&&grid(s).land[index(s,u.x,u.y)]===u){
+    const edge=vacant(s,site,defs[u.kind].domain,1)
+    if(!edge)return 'No room for the builder'
+    step(s,u,edge)
+  }
   pay(p,defs[k])
   const e=spawn(s,u.owner,k,x,y,false)
-  order(u,{type:'repair',id:e.id})
+  if(k==='hall'&&!p.home)p.home=e.id
+  if(queued&&u.order?.type==='repair')(u.plan??=[]).push({type:'repair',id:e.id})
+  else order(u,{type:'repair',id:e.id})
   return ''
 }
 export function face(e,t){e.dir=(Math.round(Math.atan2(t.y-e.y,t.x-e.x)*4/Math.PI)+8)%8}
@@ -113,35 +131,97 @@ function forestRoute(s,e,o,route){
   return shorter
 }
 // Occupy the new tile atomically. The renderer interpolates from the previous tile.
-export function walk(s,e,t,r=0){
-  if(e.walk||s.time<e.retry)return
-  const key=[t.x,t.y,r].join(',')
+function step(s,e,pos){
   const d=defs[e.kind]
-  if(e.dest!==key||!e.route.length||!stepLegal(s,e,point(s,e.route[0]),d.domain)){
-    e.route=path(s,e,t,r);e.dest=key
-    if(t.type==='gather'&&t.t===3){
-      e.route=forestRoute(s,e,t,e.route)
-      e.dest=[t.x,t.y,r].join(',')
-      if(distance(e,t)<=r)return
-    }
-  }
-  if(!e.route.length){
-    e.stuck=(e.stuck||0)+1;e.retry=s.time+TICK
-    if(e.stuck>=4||['move','march'].includes(e.order?.type)&&distance(e,t)<=2)order(e,null)
-    return
-  }
-  const pos=point(s,e.route.shift())
-  face(e,pos);e.stuck=0
+  face(e,pos);e.stuck=e.wait=0
   e.prev={x:e.x,y:e.y}
   e.walk=e.duration=Math.round(TICK*(e.dir%2?1.414:1)*(e.slow>s.time?1.8:1)/d.speed)
   occupy(s,e,true);Object.assign(e,pos);occupy(s,e)
+}
+// Two friends trade tiles in a single move, so narrow passes never jam.
+function swap(s,e,b){
+  const to={x:b.x,y:b.y},from={x:e.x,y:e.y}
+  occupy(s,b,true)
+  step(s,e,to)
+  Object.assign(b,to)
+  // step() lifts the unit off its old tile, which now belongs to the other one.
+  face(b,from);b.stuck=b.wait=0
+  b.prev=to
+  b.walk=b.duration=e.duration
+  if(b.id>e.id)b.walk++ // It still has its own turn to come during this tick.
+  Object.assign(b,from);occupy(s,b)
+}
+// Ask an idle friend to step off the route, or squeeze past if there is no room.
+function makeWay(s,e,b,ask){
+  if(b.owner!==e.owner||b.walk)return false
+  if(b.route[0]===index(s,e.x,e.y)&&!b.mine&&!b.delivery){
+    b.route.shift();swap(s,e,b)
+    return true
+  }
+  if(!ask||!idle(b))return false
+  const ahead=new Set(e.route.slice(0,8)),domain=defs[b.kind].domain
+  for(const [dx,dy] of [[0,1],[1,0],[0,-1],[-1,0],[1,1],[-1,1],[1,-1],[-1,-1]]){
+    const to={x:b.x+dx,y:b.y+dy}
+    if(ahead.has(index(s,to.x,to.y))||!stepLegal(s,b,to,domain))continue
+    step(s,b,to)
+    if(b.id>e.id)b.walk++
+    return false // The tile is free now. The caller takes an ordinary step.
+  }
+  swap(s,e,b)
+  return true
+}
+function giveUp(s,e,t,r){
+  const o=e.order
+  e.stuck=(e.stuck||0)+1;e.retry=s.time+Math.min(TICK,3*e.stuck)
+  if(!o||t!==o&&o.id!==t.id&&!['gather','return'].includes(o.type))return
+  if(!reachable(s,e,t,r))return order(e,null)
+  if(o.type==='gather'){
+    // Every place around this tree is taken. Start on a neighbor, but never
+    // wander off to another grove: the player may want this one gone.
+    const tree=o.t===3&&!e.cargo&&e.stuck>4&&deposit(s,e,3,index(s,o.x,o.y))
+    if(tree&&distance(tree,o)<=3)gather(s,e,tree)
+  }else if(o.type!=='return'&&(e.stuck>=8||['move','march'].includes(o.type)&&distance(e,t)<=2))order(e,null)
+}
+export function walk(s,e,t,r=0){
+  if(e.walk||s.time<e.retry)return
+  const key=[t.x,t.y,r].join(','),domain=defs[e.kind].domain
+  function plan(){
+    e.route=path(s,e,t,r);e.dest=key;e.wait=0
+    if(t.type==='gather'&&t.t===3){
+      e.route=forestRoute(s,e,t,e.route)
+      e.dest=[t.x,t.y,r].join(',')
+    }
+  }
+  const fresh=e.dest!==key||!e.route.length
+  if(fresh)plan()
+  for(let attempt=fresh?1:0;attempt<2;attempt++){
+    if(!e.route.length){
+      if(distance(e,t)>r)giveUp(s,e,t,r)
+      return
+    }
+    const next=e.route[0],pos=point(s,next)
+    if(stepLegal(s,e,pos,domain,true)){
+      const b=grid(s)[domain==='air'?'air':'land'][next]
+      // A small detour is politer. Only ask when the fresh route still goes through.
+      if(b&&makeWay(s,e,b,attempt>0)){e.route.shift();return}
+      if(stepLegal(s,e,pos,domain)){
+        e.route.shift()
+        return step(s,e,pos)
+      }
+      // Let moving traffic pass before looking for a way around it.
+      if((b.walk||b.route.length)&&(e.wait=(e.wait||0)+1)<6)return
+    }
+    if(!attempt)plan()
+  }
+  // Even a new route begins behind someone. Try again on the next tick.
 }
 export function closest(e,list){
   let best,r=Infinity
   for(const a of list){const d=distance(e,a);if(d<r){r=d;best=a}}
   return best
 }
-export function deposit(s,e,t,exclude=-1){
+// Search from the unit, or from the last deposit to keep working the same grove.
+export function deposit(s,e,t,exclude=-1,from=e){
   let best,r=Infinity
   const p=s.players[e.owner]
   for(let i=0;i<s.map.length;i++)if(i!==exclude&&p.vision[i]&&s.map[i]===t){
@@ -149,10 +229,20 @@ export function deposit(s,e,t,exclude=-1){
       const rig=grid(s).land[i]
       if(!rig||rig.owner!==e.owner||rig.build)continue
     }
-    const pos=point(s,i),d=distance(e,pos)
-    if(d<r){r=d;best=pos}
+    const pos=point(s,i),d=distance(from,pos)+(from===e?0:distance(e,pos)/100)
+    if(d<r&&workable(s,e,pos,t)){r=d;best=pos}
   }
   return best
+}
+// Skip deposits behind walls, and trees that have no free place to stand.
+function workable(s,e,pos,t){
+  if(!reachable(s,e,pos,1))return false
+  if(t!==3)return true
+  for(let y=pos.y-1;y<=pos.y+1;y++)for(let x=pos.x-1;x<=pos.x+1;x++){
+    const i=index(s,x,y),u=grid(s).land[i]
+    if(pass(s,i,'land',true)&&(!u||u===e||u.walk||u.route.length)&&reachable(s,e,{x,y}))return true
+  }
+  return false
 }
 export function gather(s,e,pos){
   const i=index(s,pos.x,pos.y),t=s.map[i]
@@ -300,7 +390,7 @@ export function labor(s,e,emit){
   }
   const i=index(s,o.x,o.y)
   if(s.map[i]!==o.t||o.t===7&&grid(s).land[i]?.owner!==p.id){
-    const pos=deposit(s,e,o.t,i)
+    const pos=deposit(s,e,o.t,i,o)
     if(pos)gather(s,e,pos)
     else order(e,null)
     return

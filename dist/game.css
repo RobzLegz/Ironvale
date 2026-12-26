@@ -21,7 +21,7 @@ h1{margin:0;color:var(--gold);font-size:1.65em;font-variant:small-caps;letter-sp
 .buttons,.slot{display:flex;gap:.45em;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:.9em}
 .stack{display:grid;gap:.5em;margin-top:.8em}
 .row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:.18em 0}
-select,input[type=number]{background:#1a1b25;padding:.28em .56em;width:54%;font-size:.9em;border:2px inset #75674e}
+select,input:is([type=number],[type=text]){background:#1a1b25;padding:.28em .56em;width:54%;font-size:.9em;border:2px inset #75674e}
 input[type=range]{width:54%}
 .slot{justify-content:space-between;border-bottom:1px solid #74634a;font-size:.86em;padding-bottom:.6em}
 .slot span{flex:1;text-align:left}
@@ -36,9 +36,20 @@ header,footer{grid-column:1/-1;display:flex;align-items:center;gap:1vw;padding:0
 #bank canvas{width:1.64em;height:1.64em}
 #clock{color:var(--gold);min-width:4em;text-align:center}
 aside{grid-column:1;grid-row:2;display:flex;flex-direction:column;gap:1.35vh;padding:1.45vh;overflow:auto}
-.rim,#info,#commands,#tools{border:3px ridge #957451;box-shadow:0 0 0 2px #0b0808,inset 0 0 9px #000;background:#11101acc}
+.rim,#info,#commands{border:3px ridge #957451;box-shadow:0 0 0 2px #0b0808,inset 0 0 9px #000;background:#11101acc}
 #mini{touch-action:none;width:100%;aspect-ratio:1;cursor:crosshair}
-#field{width:100%;height:100%;touch-action:none;cursor:default}
+/* The canvas overhangs its frame a little, which hides sub-pixel scrolling. */
+#stage{position:relative;overflow:hidden;background:#000;min-width:0;min-height:0}
+#stage:after{content:'';position:absolute;inset:0;pointer-events:none;border:3px ridge #957451;box-shadow:inset 0 0 0 1px #0b0808,inset 0 0 16px #0009}
+#field{width:calc(100% + 6px);height:calc(100% + 6px);touch-action:none;cursor:default;will-change:transform}
+#idle{display:flex;align-items:center;gap:.4em;height:76%;padding:0 .6em;color:var(--gold);border:2px ridge #97734e;animation:beckon 1.6s ease-in-out infinite}
+#idle canvas{height:1.5em;width:auto}
+#idle b canvas{height:1em}
+@keyframes beckon{50%{filter:brightness(1.35)}}
+/* The Clans play from a war table of dark timber and hammered bronze. */
+#game[data-side="1"]{--gold:#ffc46b;--slab:linear-gradient(#a8743f1f,#120904a0),var(--timber,#3a271c);--bevel:inset 2px 2px #9a6a3d,inset -2px -2px #160c07,inset 4px 4px #5a3a22,inset -4px -4px #26160d;background:var(--timber,#3a271c)}
+#game[data-side="1"] :is(.rim,#info,#commands,#pause,#idle),#game[data-side="1"] #stage:after{border-color:#8a4a24}
+#game[data-side="1"] #commands i{background:#2b1b12}
 #info{flex:1;min-height:15vh;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:.6vh;text-align:center;font-size:.91em}
 #info strong{color:var(--gold);font-size:1.16em}
 #info small{font:normal .88em monospace;color:#ece6d6}
@@ -52,12 +63,13 @@ aside{grid-column:1;grid-row:2;display:flex;flex-direction:column;gap:1.35vh;pad
 #commands button.locked canvas{filter:grayscale(.8) brightness(.58)}
 #commands b{position:absolute;right:3px;bottom:2px;background:#080711da;color:var(--gold);font: bold .8em monospace;padding:0 2px}
 #commands i{box-shadow:inset 2px 2px 3px #000;background:#26242d}
-.squad{width:100%;height:100%;max-height:26vh;grid-template-rows:repeat(3,minmax(0,1fr))}
+.squad{width:100%;height:100%;max-height:30vh;grid-template-rows:repeat(4,minmax(0,1fr))}
 .squad progress{position:absolute;bottom:1px}
-footer{font-size:.93em;color:#ffdf9a;padding-left:1.3em;white-space:nowrap;overflow:hidden}
-#tools{display:grid;gap:.55em;padding:.6em;font-size:.85em;overflow:auto}
-#tools select{width:100%}
-#tools .row{display:grid;gap:.3em;grid-template-columns:1fr}
+footer .price{display:inline-flex;align-items:center;gap:.3em;margin-left:.9em;color:#fff5d6}
+footer .price canvas{width:1.45em;height:1.45em}
+footer .price.short{color:#ff7a62}
+footer em{font:normal .95em Georgia,serif;margin-left:1.1em;color:#d8cbb0;overflow:hidden;text-overflow:ellipsis}
+footer{font-size:.93em;gap:0;color:#ffdf9a;padding-left:1.3em;white-space:nowrap;overflow:hidden}
 @media (max-height:620px){:root{--side:24vh}#game{font-size:11px}.detail canvas{width:6vh;height:6vh}#commands{height:23vh}#info{min-height:21vh}aside{padding:1vh}}
 #bank b canvas,#clock canvas,#commands b canvas{width:auto;height:1em;background:transparent}
 #commands b{padding:3px;bottom:3px}
@@ -141,7 +153,34 @@ footer{font-size:.93em;color:#ffdf9a;padding-left:1.3em;white-space:nowrap;overf
 #panel .intro p{margin:.45em 0 0}
 .goal{text-align:left;border-left:3px double #deb76c;background:#050a1399;padding:.75em 1em;margin:1em 0}
 .goal strong{display:block;margin-top:.3em;line-height:1.35}
+/* Match setup: choices on the left, a survey of the map on the right */
+#panel.custom{width:min(960px,95vw);display:grid;grid-template-columns:1fr minmax(210px,34%);column-gap:1.7em;font-size:clamp(14px,1.95vh,19px)}
+.custom h1,.custom>.buttons{grid-column:1/-1}
+.custom>.row{grid-column:1}
+.custom .scout{grid-column:2;grid-row:2/span 11;display:flex;flex-direction:column;gap:.55em}
+.custom .chart canvas{width:min(100%,38dvh);margin-inline:auto}
+#panel.custom>.goal{grid-column:1/-1;margin:.8em 0 0;display:flex;gap:.3em 1.5em;flex-wrap:wrap;align-items:baseline;padding:.55em 1em}
+.custom>.buttons,.advanced>.buttons{justify-content:space-between}
+#panel.custom>.buttons button:last-child,#panel.advanced>.buttons button:last-child{color:#ffdd90;background:var(--bronze)}
+#panel.advanced{width:min(1020px,96vw);font-size:clamp(14px,1.95vh,19px)}
+.sides{display:grid;grid-template-columns:1fr 1fr;gap:1.6em;text-align:left}
+.sides section{min-width:0}
+.sides section+section{border-left:1px solid #836844;padding-left:1.6em}
+.sides h2{color:var(--gold);font-size:1.3em;font-variant:small-caps;margin:0}
+.modes .slot small{display:block;margin-top:.2em}
+.modes .slot span{overflow-wrap:anywhere}
+#panel.modes{width:min(760px,94vw)}
+.modes>.buttons{justify-content:space-between}
+.toggles{display:grid;grid-template-columns:1fr 1fr;gap:.35em;margin-top:.35em}
+#panel .toggles button{display:flex;align-items:center;gap:.5em;padding:.25em .5em;min-height:38px;text-align:left;font-size:.88em;color:#a8b1bf}
+.toggles canvas{width:1.9em;height:1.9em;flex:none;filter:grayscale(.9) brightness(.6)}
+#panel .toggles [aria-pressed=true]{color:#ffdd90;background:var(--bronze);box-shadow:inset 0 0 0 1px #e0ac54,inset 0 3px #e2b67899,inset 0 -3px #150d07}
+.toggles [aria-pressed=true] canvas{filter:none}
+#panel.advanced p{font-size:.86em;color:#dbcdaf;margin:.9em 0 0}
 @media (max-width:740px){
+  #panel.custom{display:block}
+  .sides{grid-template-columns:1fr}
+  .sides section+section{border-left:0;border-top:1px solid #836844;padding:1em 0 0}
   #panel.campaign{display:block;width:min(550px,94vw)}
   .books{display:block;margin-bottom:.8em}
   .books .row{display:flex}
@@ -161,4 +200,4 @@ footer{font-size:.93em;color:#ffdf9a;padding-left:1.3em;white-space:nowrap;overf
   #panel.home,#panel.briefing,.story>canvas{animation:unveil .24s ease-out}
   @keyframes unveil{from{opacity:.15;transform:translateY(5px)}to{opacity:1;transform:none}}
 }
-@media (prefers-reduced-motion:reduce){#panel button{transition:none}}
+@media (prefers-reduced-motion:reduce){#panel button{transition:none}#idle{animation:none}}

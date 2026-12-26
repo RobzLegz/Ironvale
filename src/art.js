@@ -70,6 +70,37 @@ export function tile(theme,t,v){
   }
   cache.set(key,c);return c
 }
+// Dirt and water meet the grass along a wavy, rounded bank. Sides is a bit mask
+// (north 1, east 2, south 4, west 8) of the neighbors that are grass.
+export function ground(theme,base,v,sides){
+  if(!sides)return tile(theme,base,v)
+  const key='g'+[theme,base,v,sides]
+  if(cache.has(key))return cache.get(key)
+  const c=canvas(32),g=c.getContext('2d'),rng=noise(v*977+sides)
+  const grab=t=>tile(theme,t,v).getContext('2d').getImageData(0,0,32,32)
+  const out=grab(base),grass=grab(0).data,px=out.data,R=13
+  // Every wave returns to the same depth at tile corners, so banks join up.
+  const wave=a=>4+(1.2+v%3*.5)*Math.sin(a*Math.PI/16*(1+v%3))
+  const mix=(i,color,k)=>{for(let j=0;j<3;j++)px[i+j]=px[i+j]*(1-k)+color[j]*k}
+  for(let i=0;i<px.length;i+=4){
+    const x=i/4%32,y=i>>7
+    const n=sides&1?y-wave(x):99,e=sides&2?31-x-wave(y):99,s=sides&4?31-y-wave(x):99,w=sides&8?x-wave(y):99
+    let d=Math.min(n,e,s,w)
+    for(const [a,b] of [[n,w],[n,e],[s,w],[s,e]])if(a<R&&b<R)d=Math.min(d,R-Math.hypot(R-a,R-b))
+    const grain=rng()
+    if(base===1){
+      if(d<0||d<3&&grain<.22)for(let j=0;j<3;j++)px[i+j]=grass[i+j]
+      else if(d<1.5)mix(i,[48,34,20],.42)
+      if(d<0&&d>-1.5)mix(i,[20,40,16],.28)
+    }else if(d<0)for(let j=0;j<3;j++)px[i+j]=grass[i+j]
+    else if(d<2)mix(i,[86,66,38],.95)
+    else if(d<4.5)mix(i,[224,178,109],.92)
+    else if(d<6)mix(i,[170,226,226],.8)
+    else if(d<8)mix(i,[121,214,222],grain<.5?.45:.2)
+  }
+  g.putImageData(out,0,0)
+  cache.set(key,c);return c
+}
 // Cache color-keyed sprites at their native battlefield pixel resolution.
 function cell(sheet,cols,rows,column,row,w,f=-1,owner=f){
   const key=[sheet,column,row,w,owner].join('/')

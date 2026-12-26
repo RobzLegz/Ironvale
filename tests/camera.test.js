@@ -21,12 +21,12 @@ const {pan,cursor}=await import('../src/camera.js')
 const {center,resize}=await import('../src/render.js')
 
 function game(){
-  const s=create(),ui={zoom:2,edge:true},painted=[]
+  const s=create(),ui={zoom:2,edge:true}
   s.camera={x:400,y:500}
   clearInput(s,ui)
   resize(ui)
-  bind({s,ui,paint:(...args)=>painted.push(args)})
-  return {s,ui,painted}
+  bind({s,ui})
+  return {s,ui}
 }
 const pointer=(x,y,button=0)=>({clientX:x+10,clientY:y+20,pointerId:1,button,preventDefault(){}})
 const press=key=>window.keydown({key,target:{},preventDefault(){}})
@@ -49,20 +49,19 @@ test('direct panning keeps the held point under the cursor and leaves targeting 
   assert.equal(field.capture,undefined)
 })
 
-test('middle drag never paints, cancellation clears capture and a fresh left drag still paints',()=>{
-  const {s,ui,painted}=game()
-  ui.editor=true
+test('middle drag pans, cancellation clears capture and a fresh left drag still selects',()=>{
+  const {s,ui}=game()
   field.onpointerdown(pointer(480,320,1))
   field.onpointermove(pointer(-400,100))
   assert.equal(s.camera.x,840)
   field.onpointercancel(pointer(-400,100))
   assert.equal(ui.gesture,null)
   assert.equal(field.capture,undefined)
-  assert.equal(painted.length,0)
+  assert.deepEqual(s.selected,[s.players[0].home])
   field.onpointerdown(pointer(120,300))
   field.onpointermove(pointer(260,300))
   field.onpointerup(pointer(260,300))
-  assert.equal(painted.length,2)
+  assert.deepEqual(s.selected,[])
 })
 
 test('minimap peek is temporary even on blur, navigation is continuous and orders fire once',()=>{

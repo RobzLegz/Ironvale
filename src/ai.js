@@ -1,4 +1,4 @@
-import {defs,TICK,difficulties,BABY} from './data.js'
+import {available,defs,TICK,difficulties,BABY} from './data.js'
 import {distance,point,get,grid,near,index} from './grid.js'
 import {rand,visible} from './world.js'
 import {order,gather,food,deposit,closest,enqueue,check,construct,placement,owns,pending} from './economy.js'
@@ -27,8 +27,9 @@ export function think(s,p,emit){
   const all=s.entities.filter(e=>e.owner===p.id)
   const of=k=>all.filter(e=>e.kind===k),has=k=>all.some(e=>e.kind===k)
   const workers=of('worker'),hall=of('hall').find(b=>!b.build)
-  if(!all.some(e=>defs[e.kind].building))return
-  const home=hall||workers[0]||all[0]
+  if(!workers.length&&!all.some(e=>defs[e.kind].building))return
+  // Settlers without a hall raise one beside their first gold mine.
+  const home=hall||p.start
   const troops=all.filter(e=>!defs[e.kind].building&&e.kind!=='worker'&&defs[e.kind].damage)
   const enemies=s.entities.filter(b=>b.owner!==p.id&&visible(s,p.id,b))
   ai.known=ai.known.filter(a=>p.vision[index(s,a.x,a.y)]!==2||get(s,a.id))
@@ -50,8 +51,9 @@ export function think(s,p,emit){
     if(place(s,p,w,k,home,13)){free.shift();return true}
     return false
   }
-  if(used>=cap-2&&!of('farm').some(b=>b.build))build('farm')
-  const plan=['hall','barracks','mill','smith','tower','works','stable','dock','foundry','refinery','spire','temple','roost']
+  // Without a hall there is no income. Save everything for a new one.
+  const plan=has('hall')?['barracks','mill','smith','tower','works','stable','dock','foundry','refinery','spire','temple','roost'].filter(k=>available(s).includes(k)):['hall']
+  if(has('hall')&&used>=cap-2&&!of('farm').some(b=>b.build))build('farm')
   for(const k of plan)if(!has(k)&&build(k))break
   if(free.length&&s.time>140*TICK*level.delay&&s.time>ai.expand&&of('hall').length<2&&!check(s,p,'hall')){
     ai.expand=s.time+TICK*20

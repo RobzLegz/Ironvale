@@ -7,7 +7,7 @@ export function relative(canvas,ev){
   return {x:(ev.clientX-r.left)/r.width,y:(ev.clientY-r.top)/r.height}
 }
 export function cursor(s,pos){
-  const px=Math.round(s.camera.x)+pos.x*view.width,py=Math.round(s.camera.y)+pos.y*view.height
+  const px=Math.floor(s.camera.x)+pos.x*view.width,py=Math.floor(s.camera.y)+pos.y*view.height
   return {px,py,x:Math.floor(px/TILE),y:Math.floor(py/TILE)}
 }
 export function moveCamera(s,dx,dy){

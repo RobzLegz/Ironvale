@@ -1,9 +1,9 @@
 import {objectiveStatus} from './objectives.js'
-import {TILE,colors,defs,MINE_STEPS,DOOR_STEPS,TICK,CHOP_HIT} from './data.js'
-import {area,get,index} from './grid.js'
+import {TILE,colors,defs,MINE_STEPS,DOOR_STEPS,TICK,CHOP_HIT,FALLEN,RUBBLE} from './data.js'
+import {area,get,index,squares} from './grid.js'
 import {visible,knownTerrain,selected} from './world.js'
-import {tile,feature,sprite,puppet,palettes,canvas,chopping} from './art.js'
-import {placement} from './economy.js'
+import {ground,feature,sprite,puppet,palettes,canvas,chopping} from './art.js'
+import {placement,obstacle} from './economy.js'
 export const view=document.querySelector('#field'),mini=document.querySelector('#mini')
 const g=view.getContext('2d'),mg=mini.getContext('2d')
 export function resize(ui,s,anchor={x:.5,y:.5}){
@@ -166,11 +166,24 @@ function effects(s,alpha){
     const t=1-(a.left-alpha)/a.duration
     const x=a.from.x+(a.to.x-a.from.x)*t,y=a.from.y+(a.to.y-a.from.y)*t
     if(s.players[0].vision[index(s,x|0,y|0)]!==2)continue
-    const w=a.blast?6:3
-    rect('#362124',x*32,y*32,w+2,w+2);rect(a.kind==='mage'?'#61ecff':'#ffbd3b',x*32,y*32,w,w)
+    const dx=a.to.x-a.from.x,dy=a.to.y-a.from.y
+    // Heavy shot flies in an arc over a shadow. Arrows point where they fly.
+    const lift=(a.blast?9:2)*Math.hypot(dx,dy)*Math.sin(Math.PI*t)
+    if(a.blast)rect('#0008',x*32-3,y*32,7,4)
+    g.save();g.translate(x*32,y*32-lift)
+    if(a.blast){
+      for(let j=3;j>0;j--)rect(['','#ffb02e','#ff6a1fbb','#7a4a3a77'][j],-dx*j*.9-3,-dy*j*.9-3+j,7-j,7-j)
+      rect('#2b1a16',-4,-4,9,9);rect('#ff8a24',-3,-3,7,7);rect('#ffe58a',-2,-2,3,3)
+    }else if(a.kind==='mage'){
+      rect('#3a7dff66',-5,-5,11,11);rect('#61ecff',-3,-3,7,7);rect('#f0ffff',-1,-1,3,3)
+    }else{
+      g.rotate(Math.atan2(dy,dx))
+      rect('#2b1a12',-8,-1,14,3);rect('#c58d4b',-7,0,11,1);rect('#eef2f7',4,-1,4,3);rect('#e9e2d0',-9,-1,3,1);rect('#e9e2d0',-9,1,3,1)
+    }
+    g.restore()
   }
   for(const a of s.effects){
-    if(s.players[0].vision[index(s,a.x,a.y)]!==2)continue
+    if(a.type==='rubble'||a.type==='death'&&defs[a.kind].domain==='land'||s.players[0].vision[index(s,a.x,a.y)]!==2)continue
     const x=(a.x+area(a)/2)*32,y=(a.y+area(a)/2)*32,t=12-a.life
     if(a.type==='income'){
       g.font='bold 12px monospace'
@@ -224,33 +237,37 @@ export function harvestTarget(s,ui,pos){
 }
 export function draw(s,ui,alpha){
   clamp(s)
-  const cx=Math.round(s.camera.x),cy=Math.round(s.camera.y),p=s.players[0],theme=s.opts.theme
+  const cx=Math.floor(s.camera.x),cy=Math.floor(s.camera.y),p=s.players[0],theme=s.opts.theme
   const left=Math.max(0,(cx>>5)-2),right=Math.min(s.n,Math.ceil((cx+view.width)/32)+2)
   const top=Math.max(0,(cy>>5)-2),bottom=Math.min(s.n,Math.ceil((cy+view.height)/32)+2)
   const time=s.time+alpha
   rect('#000',0,0,view.width,view.height)
   g.save();g.translate(-cx,-cy)
-  const terrain=i=>ui.editor?s.map[i]:knownTerrain(s,p,i)
+  const terrain=i=>knownTerrain(s,p,i)
   for(let y=top;y<bottom;y++)for(let x=left;x<right;x++){
     const i=y*s.n+x,t=terrain(i),v=(i*71+x*y*19)%11
-    if(t===undefined)continue
+    if(t===undefined){
+      // Extend the last known ground under the soft edge. Nothing real shows.
+      for(const [dx,dy] of [[0,1],[0,-1],[1,0],[-1,0],[1,1],[-1,1],[1,-1],[-1,-1]]){
+        const u=terrain(index(s,x+dx,y+dy))
+        if(u===undefined)continue
+        g.drawImage(ground(theme,u===1?1:u===2||u===7?2:0,v,0),x*32,y*32)
+        break
+      }
+      continue
+    }
     const base=t===1?1:t===2||t===7?2:0
-    g.drawImage(tile(theme,base,v),x*32,y*32)
-    if(base===2){
+    let sides=0
+    if(base)for(const [dx,dy,bit] of [[0,-1,1],[1,0,2],[0,1,4],[-1,0,8]]){
+      const u=terrain(index(s,x+dx,y+dy))
+      if(u!==undefined&&u!==base&&u!==7&&!(base===1&&u===2))sides|=bit
+    }
+    g.drawImage(ground(theme,base,v,sides),x*32,y*32)
+    if(base===2&&!sides){
       for(let j=0;j<3;j++)rect('#9ce7ff66',x*32+5+j*8+3*Math.sin(time*.12+v+j),y*32+(v*3+8*j)%31,5,1)
     }
-    if(base!==0)for(const [dx,dy] of [[0,1],[0,-1],[1,0],[-1,0]]){
-      const u=terrain(index(s,x+dx,y+dy))
-      if(u===undefined||u===base||u===7||base===1&&u===2)continue
-      for(let j=0;j<32;j+=2){
-        const a=x*32+(dx?dx>0?32:0:j),b=y*32+(dy?dy>0?32:0:j),r=3+Math.round(2*Math.sin(j*.4+v))
-        const edge=(color,n)=>rect(color,a,b,dx?-dx*n:2,dy?-dy*n:2)
-        if(base===2){edge('#79d6de',r+4);edge('#e0b26d',r+2);edge('#927448',r)}
-        edge(palettes[theme][0],r-1)
-      }
-    }
   }
-  const ents=s.entities.filter(e=>e.x<right&&e.x+area(e)>=left&&e.y<bottom&&e.y+area(e)>=top&&(ui.editor||visible(s,0,e)))
+  const ents=s.entities.filter(e=>e.x<right&&e.x+area(e)>=left&&e.y<bottom&&e.y+area(e)>=top&&visible(s,0,e))
   const recoil=new Map()
   for(const e of ents)if(chopping(e)){
     const age=e.work%TICK+alpha-CHOP_HIT
@@ -269,14 +286,14 @@ export function draw(s,ui,alpha){
       g.drawImage(img,-pivotX,-pivotY);g.restore()
     }else g.drawImage(img,left,top)
   }
-  for(let y=top;y<bottom;y++)for(let x=left;x<right;x++){
-    if(!ui.editor&&!p.vision[y*s.n+x])rect('#000',x*32,y*32,32,32)
-  }
+  remains(s,alpha)
   const baseline=e=>e.delivery?e.delivery.y+area(e.delivery)+1:e.y+area(e)
   ents.sort((a,b)=>baseline(a)-baseline(b))
   ui.targets=[]
   for(const e of ents)renderEntity(s,e,time,alpha,ui.targets)
   effects(s,alpha)
+  shroud(p,s.n,left,right,top,bottom)
+  waypoints(s)
   ui.objective=objectiveStatus(s)
   for(const {x,y,size,friendly} of ui.objective?.markers||[]){
     const color=friendly?'#74ecff':'#ffd35e'
@@ -288,38 +305,118 @@ export function draw(s,ui,alpha){
     const harvest=ui.action==='gather'&&selected(s)[0]?.kind==='worker'
     const {x,y}=harvest?harvestTarget(s,ui,ui.pointer):ui.pointer,k=ui.build
     if(k){
-      const w=defs[k].size*32,err=placement(s,p,k,x,y,ui.editor)
+      const builder=selected(s).find(e=>e.kind==='worker'||e.kind==='tanker')
+      const w=defs[k].size*32,err=placement(s,p,k,x,y,builder)
       g.globalAlpha=.66;g.drawImage(sprite(k,p.faction,0),x*32,y*32,w,w);g.restore();g.save();g.translate(-cx,-cy)
-      rect(err?'#ff331f60':'#51ff3860',x*32,y*32,w,w)
+      // Color each tile, so it is clear which corner is in the way.
+      let blocked=false
+      const marks=[]
+      squares(s,{x,y,kind:k},i=>{const bad=!!obstacle(s,p,k,i,builder);blocked||=bad;marks.push(bad)})
+      marks.forEach((bad,j)=>{
+        const n=defs[k].size
+        rect(bad||err&&!blocked?'#ff331f70':'#51ff3850',(x+j%n)*32+1,(y+Math.floor(j/n))*32+1,30,30)
+      })
       frame(err?'red':'lime',x*32,y*32,w,w)
-    }else if(ui.editor||ui.action)frame('#fff598',x*32,y*32,32,32)
+    }
     if(ui.drag){
       const a=ui.drag
       frame('#50ff4f',a.px,a.py,ui.pointer.px-a.px,ui.pointer.py-a.py)
     }
   }
   if(ui.ping?.end>s.time){
-    const r=ui.ping.end-s.time
-    frame('#58ff63',ui.ping.x*32+16-r,ui.ping.y*32+16-r,r*2,r*2)
+    const left=ui.ping.end-time,foe=ui.ping.id&&get(s,ui.ping.id)
+    if(foe){
+      if(Math.floor(left/2)%2===0)frame('#ff4a37',foe.x*TILE-1,foe.y*TILE-1,area(foe)*TILE+2,area(foe)*TILE+2)
+    }else if(left<=13){
+      // Four arrowheads close in on the destination.
+      const x=ui.ping.x*TILE+16,y=ui.ping.y*TILE+16,r=5+Math.max(0,left-3)
+      for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]])for(let j=0;j<4;j++){
+        const u=x+dx*(r+j),v=y+dy*(r+j)
+        rect(j===3?'#1d5b1f':'#66ff5e',u-(dy?j:0),v-(dx?j:0),dy?2*j+1:1,dx?2*j+1:1)
+      }
+    }
   }
   g.restore()
+  // Shift the finished picture by the leftover fraction of an art pixel. Slow
+  // scrolling glides at screen resolution instead of hopping between pixels.
+  view.style.transform='translate('+-(s.camera.x-cx)*view.clientWidth/view.width+'px,'+-(s.camera.y-cy)*view.clientHeight/view.height+'px)'
   drawMini(s,ui)
 }
-let last,back
+// Fallen soldiers and rubble lie under everything that still moves.
+function remains(s,alpha){
+  for(const a of s.effects){
+    if(a.type!=='rubble'&&(a.type!=='death'||defs[a.kind].domain!=='land')||s.players[0].vision[index(s,a.x,a.y)]!==2)continue
+    const w=area(a)*TILE,x=a.x*TILE,y=a.y*TILE
+    g.save()
+    if(a.type==='rubble'){
+      g.globalAlpha=Math.min(1,a.life/60)
+      rect('#1b1512aa',x+4,y+6,w-8,w-10)
+      const seed=a.x*31+a.y*17
+      for(let j=0;j<w/2;j++){
+        const u=(seed+j*37)%(w-16),v=(seed*3+j*53)%(w-18),r=2+(j*7+seed)%5
+        rect(['#3a302b','#6b6058','#8c8072','#4a2d1c'][j%4],x+7+u,y+8+v,r+2,r)
+        if(j%4===1)rect('#b3a694',x+7+u,y+8+v,r,1)
+      }
+      const t=s.time+alpha
+      if(a.life>RUBBLE*.6)for(let j=0;j<3;j++)rect('#7d777066',x+w*(.3+j*.2)+2*Math.sin(t/7+j),y+w*.5-(t+j*9)%26,4,4)
+    }else{
+      const t=Math.max(0,FALLEN-a.life+alpha),fall=Math.min(1,t/5)
+      g.globalAlpha=Math.min(1,a.life/40)
+      if(t>4){
+        rect('#5c0f0fcc',x+8,y+20,17,6);rect('#7a1614cc',x+11,y+18,9,9)
+      }
+      g.translate(x+16,y+17+3*fall);g.rotate((a.dir>2&&a.dir<6?-1:1)*fall*Math.PI/2)
+      puppet(g,a,s.players[a.owner].faction,0)
+    }
+    g.restore()
+  }
+}
+// Feather the edge of explored ground in chunky steps that match the artwork.
+let veil,soft
+function shroud(p,n,left,right,top,bottom){
+  const w=right-left+2,h=bottom-top+2
+  if(!veil||veil.width!==w||veil.height!==h){veil=canvas(w,h);soft=canvas(w*8,h*8)}
+  const vg=veil.getContext('2d'),sg=soft.getContext('2d')
+  const px=vg.getImageData(0,0,w,h)
+  let any=false
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    // Outside the map, repeat the border tile.
+    const u=Math.max(0,Math.min(n-1,left+x-1)),v=Math.max(0,Math.min(n-1,top+y-1)),dark=!p.vision[v*n+u]
+    any||=dark
+    px.data[4*(y*w+x)+3]=dark?255:0
+  }
+  if(!any)return
+  vg.putImageData(px,0,0)
+  sg.clearRect(0,0,w*8,h*8);sg.imageSmoothingEnabled=true
+  sg.drawImage(veil,0,0,w*8,h*8)
+  g.drawImage(soft,(left-1)*TILE,(top-1)*TILE,w*TILE,h*TILE)
+}
+// Queued orders of the selected units.
+function waypoints(s){
+  for(const e of selected(s))if(!e.owner&&e.plan?.length)for(const o of [e.order,...e.plan]){
+    if(!o||o.x===undefined)continue
+    const x=o.x*TILE+13,y=o.y*TILE+4
+    rect('#1c120b',x-1,y-1,4,24);rect('#caa062',x,y,2,22);rect('#1c120b',x+2,y-1,12,9);rect('#66ff5e',x+2,y,11,7)
+  }
+}
+let last,back,chart
 function drawMini(s,ui){
   const n=s.n,p=s.players[0],size=mini.width,z=size/n
-  if(!back||last!==s||ui.editor||s.time!==ui.mapTime){
-    if(!back||last!==s)back=canvas(size)
-    const b=back.getContext('2d')
+  if(!back||last!==s||s.time!==ui.mapTime){
+    if(!back||last!==s){back=canvas(size);chart=canvas(n)}
+    const b=back.getContext('2d'),c=chart.getContext('2d'),px=c.getImageData(0,0,n,n)
     last=s;ui.mapTime=s.time
-    b.fillStyle='#000';b.fillRect(0,0,size,size)
+    const shades=palettes[s.opts.theme].map(v=>parseInt(v.slice(1),16))
     for(let i=0;i<s.map.length;i++){
-      if(!ui.editor&&!p.vision[i])continue
-      b.fillStyle=palettes[s.opts.theme][s.map[i]]
-      b.fillRect(Math.floor(i%n*z),Math.floor(Math.floor(i/n)*z),Math.ceil(z),Math.ceil(z))
+      const v=p.vision[i]?shades[s.map[i]]:0
+      px.data[4*i]=v>>16;px.data[4*i+1]=v>>8&255;px.data[4*i+2]=v&255;px.data[4*i+3]=255
     }
-    for(const e of s.entities)if(ui.editor||visible(s,0,e)){
-      b.fillStyle=colors[e.owner];b.fillRect(e.x*z,e.y*z,area(e)*z+1,area(e)*z+1)
+    c.putImageData(px,0,0)
+    b.drawImage(chart,0,0,size,size)
+    for(const e of s.entities)if(visible(s,0,e)){
+      // Blink the site of a recent attack.
+      const hit=s.alarm>s.time&&!e.owner&&e.flash>s.time
+      b.fillStyle=hit?'#fff':colors[e.owner];b.fillRect(e.x*z,e.y*z,Math.max(2,area(e)*z+1),Math.max(2,area(e)*z+1))
     }
   }
   mg.drawImage(back,0,0)
